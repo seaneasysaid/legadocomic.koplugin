@@ -7,6 +7,22 @@ local settings = require("comic/settings")
 
 local M = {}
 
+-- Legado APP 的 /image 代理在源图拉取失败(签名过期/403/网络错误)时, 不会返回错误码,
+-- 而是回一张固定的"加载失败"占位 PNG(1536x1536, 约 200KB) + HTTP 200。
+-- 旧代码只看 PNG 魔数就当成功 -> 占位图被写进缓存、页面显示破图、缓存被同一张图撑大。
+-- 这里按图片字节指纹识别并拒绝它, 让下载链继续尝试其他候选/重试, 最终走失败分支。
+local PLACEHOLDER_MD5 = "f1043d61cb7e778d9dea94771bc999b4"
+local function is_error_placeholder(data)
+    if type(data) ~= "string" or #data < 100 then return false end
+    local sha = require("ffi/sha2")
+    local ok, digest = pcall(sha.md5, data)
+    if not ok or type(digest) ~= "string" then return false end
+    if #digest == 16 then
+        digest = digest:gsub(".", function(c) return string.format("%02x", c:byte()) end)
+    end
+    return digest == PLACEHOLDER_MD5
+end
+
 local function tohex(raw)
     if type(raw) ~= "string" then return "" end
     if #raw == 64 then return raw end -- 已是 hex
@@ -337,12 +353,21 @@ function M.downloadImageData(bookUrl, imgSrc, opts)
                 is_pic = true,
             })
             if ok and type(resp.data) == "string" and #resp.data > 0 then
-                return resp.data
+                if is_error_placeholder(resp.data) then
+                    -- /image 代理对失败源图回的是占位图(HTTP 200), 不是真图。当 403 等价失败
+                    -- 处理: 继续尝试下一个候选(直连), 且让上层命中「本章内容已过期」提示。
+                    logger.warn("comic image proxy returned error placeholder:", imgSrc)
+                    last_err = "服务器返回错误: HTTP/1.1 403 Forbidden"
+                    last_status = 403
+                else
+                    return resp.data
+                end
+            else
+                last_err = resp
+                -- 第 3 个返回值: HTTP 状态码。调用方靠它区分「403 = 签名过期」这类确定性失败
+                -- (resp 形如 "服务器返回错误: HTTP/1.1 403 Forbidden", 取第一段三位数字)。
+                last_status = tonumber(tostring(resp or ""):match("(%d%d%d)") or "")
             end
-            last_err = resp
-            -- 第 3 个返回值: HTTP 状态码。调用方靠它区分「403 = 签名过期」这类确定性失败
-            -- (resp 形如 "服务器返回错误: HTTP/1.1 403 Forbidden", 取第一段三位数字)。
-            last_status = tonumber(tostring(resp or ""):match("(%d%d%d)") or "")
         end
     end
     logger.warn("comic image download failed:", imgSrc, last_err)

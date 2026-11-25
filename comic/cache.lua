@@ -25,6 +25,17 @@ local function md5hex(str)
     return string.format("%08x", h)
 end
 
+-- Legado /image 代理对失败源图回 HTTP 200 + 固定"加载失败"占位 PNG(1536x1536, ~200KB)。
+-- 它与真图一样是合法 PNG, 单靠魔数挡不住。这里按字节指纹认出来:
+--  ① get() 命中占位图 -> 当缓存未命中并删文件, 让下载链重来(老缓存里已污染的文件能自愈);
+--  ② looks_like_image() 也挡一道, 防止占位图再被写进缓存。
+-- 指纹来自实测: Kobo 真机抓到的代理失败响应 md5=f1043d61cb7e778d9dea94771bc999b4。
+local PLACEHOLDER_MD5 = "f1043d61cb7e778d9dea94771bc999b4"
+local function is_error_placeholder(data)
+    if type(data) ~= "string" or #data < 100 then return false end
+    return md5hex(data) == PLACEHOLDER_MD5
+end
+
 -- 缓存 key: 除 url 外还要并入**变体维度**(是否走代理缩放、屏宽)。
 -- 背景: 开启「图片代理」时缓存的其实是**被 Legado 按屏宽缩放过的**字节, 而 key 只取 url。
 -- 于是关掉代理(或换设备/改屏宽)后 key 不变 -> 永久吐出旧的低清缩放图, 只能手动清缓存。
@@ -76,6 +87,12 @@ function M.get(key)
     if not f then return nil end
     local data = f:read("*a")
     f:close()
+    -- 占位图不是真图: 删掉并按未命中处理, 让下载链重试/走过期提示。
+    -- 否则一旦被写入就会永久命中(Cache.has 恒真), 页面永远是破图。
+    if is_error_placeholder(data) then
+        os.remove(p)
+        return nil
+    end
     -- 刷新访问时间(喂给 LRU)
     pcall(function() lfs.touch(p, os.time()) end)
     return data
@@ -87,6 +104,7 @@ end
 -- 只能去设置里手动清缓存。宁可这次不缓存(下次还能重试), 也不要缓存坏数据。
 local function looks_like_image(data)
     if type(data) ~= "string" or #data < 3 then return false end
+    if is_error_placeholder(data) then return false end
     if data:sub(1, 8) == "\137PNG\r\n\26\n" then return true end                       -- PNG
     if data:sub(1, 3) == "\255\216\255" then return true end                           -- JPEG
     if data:sub(1, 6) == "GIF87a" or data:sub(1, 6) == "GIF89a" then return true end   -- GIF
