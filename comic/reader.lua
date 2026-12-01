@@ -285,7 +285,7 @@ function M:onSwipe(_, ges)
     return false
 end
 
--- 单击分区翻页: 左1/3上一张, 右1/3下一张, 中间1/3呼出菜单
+-- 单击分区翻页: 左1/3上一张, 右1/3下一张, 中间1/3弹出/收起底部按钮栏
 function M:onTap(_, ges)
     self:_noteUserActivity()
     if (self.scale_factor or 0) ~= 0 then
@@ -302,11 +302,16 @@ function M:onTap(_, ges)
     elseif x > w * 2 / 3 then
         self:turnPage(1)
     else
-        -- 中间 1/3: **不能**回落父类 —— 单图模式下 ImageViewer:onTap 的中间语义是
-        -- `buttons_visible = not buttons_visible`(imageviewer.lua:544-548), 于是漫画页
-        -- 点中间会弹出一整条缩放/旋转工具栏(还把图片压小), 完全不是我们要的"呼出菜单"。
-        -- 漫画语义下中间=呼出目录, 与遥控页的「目录」按钮一致。
-        self:showTocMenu()
+        -- 中间 1/3: 弹出/收起父类那条按钮栏(原尺寸 / 缩放 / 保存 / 关闭), 与原版 ImageViewer 一致。
+        -- 这里**只照搬**父类中间分支的两行(imageviewer.lua:542-543), 不直接调 ImageViewer.onTap,
+        -- 因为那个函数不只做这一件事, 另三件事在漫画页里都是坑:
+        --   ① ges 落在 main_frame 之外(铺满时图片上下的黑边会落在可视区内)会直接 onClose
+        --      —— 点到黑边就退出阅读器, 太容易误触;
+        --   ② 无多点触控设备上, 左下角(1/10 宽 / 9/10 高)的点击会去截图保存;
+        --   ③ 它还会走 `if self._images_list` 分支(本插件单图模式恒 nil, 走不着, 但语义对不上)。
+        -- 换章走「中部下滑 / 返回键」退出后自动弹出的章节列表(见 onClose 的 on_close_callback)。
+        self.buttons_visible = not self.buttons_visible
+        self:update()
     end
     return true
 end
@@ -633,8 +638,8 @@ function M:_applyPage(ch_index, img_index, list, title)
         -- 这里**不能**写 `or 1`: `_images_orig_scale_factor` 只在父类
         -- `type(self.image) == "table"`(多图列表模式) 分支里被赋值, 本插件传的是单张
         -- BlitBuffer(image = bb), 该字段恒为 nil -> `or 1` 会让每次翻页都变成原尺寸;
-        -- 更要命的是 onTap / onSwipe 里所有 `scale_factor == 0` 的判定会随之失效,
-        -- 点击被整段交回父类(点屏变成弹/收缩放工具栏), 左右 1/3 翻页和中间呼目录全失灵。
+        -- 更要命的是 onTap / onSwipe 里所有 `scale_factor == 0` 的判定会随之失效:
+        -- 左右 1/3 的翻页点击被整段交回父类(原地不动), 中部下滑也不再退出(变成平移图片)。
         self.scale_factor = self._images_orig_scale_factor or 0
     end
 
