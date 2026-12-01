@@ -261,8 +261,9 @@ local SRC_ATTRS = { "src", "data-src", "data-original", "data-lazy-src", "data-e
 local function parse_attrs(tag)
     local attrs = {}
     local len = #tag
-    local head = tag:find("^<" .. ci("img"))
-    local i = (head or 3) + 1
+    local _, name_end = tag:find("^<" .. ci("img"))
+    if not name_end then return attrs end -- 防御: 不以 <img 开头就没什么可解
+    local i = name_end + 1 -- 从标签名之后开始扫, 别把 "img" 自己当成一个属性读一遍
     while i <= len do
         local s = tag:find("[^%s/]", i)
         if not s then break end
