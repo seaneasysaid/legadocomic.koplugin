@@ -2,29 +2,21 @@
 
 ---
 
-## [1.0.6] - 2026-12-01（本地小迭代）
+## [1.0.7] - 2026-12-01
 
-> **本次3项：修复翻页一次之后点屏/下滑手势失灵、图片不再铺满屏幕；修复三类正文图片地址漏抓；点屏幕中间回到原版图片查看器那条按钮栏。** 不升版本号、不新增功能，书源、书架、阅读进度与已下载章节不受影响。
+> **本次4项：修掉「翻过一页之后手势全失灵、图片也不再铺满」这个死结；正文图片地址改成按标签解析，三类漏抓一并收掉；代理返回的占位破图不再进缓存、已污染的旧缓存自愈；点屏幕中间回到原版那条按钮栏，翻目录走下滑与返回键。** 只把版本号推到 1.0.7，不新增功能；书源、书架、阅读进度与已下载章节不受影响。
 
 ### 🐛 修复
 
-- **换页后点屏翻页与手势失灵（comic/reader.lua）**：`_applyPage` 收尾处把 `scale_factor` 兜底成 `_images_orig_scale_factor or 1`，但 `_images_orig_scale_factor` 只由父类 `ImageViewer` 在「多图列表模式」（`type(self.image) == "table"`）里赋值，本插件传的是单张 BlitBuffer，该字段恒为 `nil` —— 于是**翻过一页之后** `scale_factor` 就被写成 `1`。父类语义是 `0 = 铺满屏幕（scale to fit）`、`1 = 原尺寸 100%`：图片因此不再铺满、长条切片被裁；更要紧的是 `onTap` / `onSwipe` 里所有 `scale_factor == 0` 的判定跟着失效，点击被整段交回父类：**左右 1/3 点屏不再翻页、中部下滑也退不出去**（中间区点下去恰好还是弹/收工具栏，所以从这一处看不出异常）。改为兜底 `0`，回到父类的铺满模式，并在注释里写明两种取值的含义与这段历史的坑。
-- **正文图片地址提取改成「按标签解析」（comic/api.lua）**：原先是一条正则从整段 HTML 里抠 `src`，一个标签只产出一次匹配，留下三类真实漏抓：① 别的属性值里出现 ` src=`（如 `alt="a src=x.jpg"`）时会先命中它，**真图被永久丢弃**；② `src="data:image/gif;base64,..."` 这类占位同样算「有 src」，于是 `data-src` 里的真图永远轮不到；③ 只给 `srcset` 的站点会被判成「章节内没有图片」。现改为先切出每个 `<img ...>` 标签、再把属性名/属性值成对读出（引号内的内容整体吞掉，假 `src` 不再被当成属性），按「真 `src` → `data-src` / `data-original` / `data-lazy-src` / `data-echo` → `srcset` 首个候选」的优先级取第一个可用地址，并跳过 `data:` / `about:` / `#` 前缀的占位；每个标签独立判定，前一张是占位不再影响后面几张的懒加载兜底。
+- **换页后点屏翻页、下滑退出失灵，图片也不再铺满（comic/reader.lua）**：`_applyPage()` 收尾用 `self.scale_factor = self._images_orig_scale_factor or 1` 复位缩放，但 `_images_orig_scale_factor` 只由父类 `ImageViewer` 在「图片列表模式」（`type(self.image) == "table"` 分支）里赋值 —— 本插件传的是单张 BlitBuffer（`M.loadImage()` 的结果直接给 `image = bb`），该字段恒为 `nil`，于是**翻过一页之后** `scale_factor` 就被写成 `1`。父类语义是 `0 = 铺满屏幕（scale to fit）`、`1 = 原尺寸 100%`：图片不再适配屏幕、长条切片被裁要平移才看得全；更要紧的是 `M:onTap` / `M:onSwipe` 里所有 `(self.scale_factor or 0) == 0` 的判定跟着失效，手势被整段交回父类 —— **左右 1/3 点屏不再翻页、中部下滑也退不出去**（中间区点下去恰好仍是弹/收按钮栏，所以单看这一处看不出异常）。改为兜底 `0`，回到父类的铺满模式；注释里写明两种取值的含义、以及为什么不能写 `or 1`。
+
+- **正文图片地址改成「一个标签一次解析」（comic/api.lua）**：原实现是一条 `IMG_SRC_PATTERN` 正则在整段 HTML 里抠 `src`（拼法为 `<` + `ci("img")` + `[^>]-` + `[%s/]` + `ci("src")` + `%s*=%s*["']?([^"'>%s]+)`），每个标签只产出一次匹配，且拿到结果就整段短路（`if #urls > 0 then return urls end`），留下三类真实漏抓：① 别的属性值里出现 ` src=`（如 `alt="a src=x.jpg"`）会先命中，**真图被永久丢弃**；② `src="data:image/gif;base64,…"` 这类占位也算「有 src」，`data-src` 里的真图永远轮不到；③ 只给 `srcset` 的站点会被判成「章节内没有图片」。现改为 `extractImageUrls()` 逐标签解析：先用 `IMG_TAG_PATTERN = "<" .. ci("img") .. ATTR_ANCHOR .. "[^>]*>"`（`ATTR_ANCHOR = "[%s/]"`）切出每个标签体，交给新增的局部函数 `parse_attrs(tag)` 把属性名与属性值成对读出（引号内的内容整体吞掉，假 `src` 不再被当成属性；引号未闭合的标签整个作废），再按 `SRC_ATTRS = { "src", "data-src", "data-original", "data-lazy-src", "data-echo" }` 的优先级取第一个通过 `is_real_url()` 的值 —— 该函数跳过 `data:` / `about:` / `#` 开头的占位；标签里没有可用 `src` 时再看 `srcset`，由 `first_srcset_url()` 取首个候选。落地址仍走原有的 `decode_entities()`（`&amp;` / `&#38;` / `&#x26;`）与 `make_absolute()`（补 `//` 与 `/`）两步。每个标签独立判定，前一张是占位不再影响后面几张的懒加载兜底；`tests/legadocomic/run_test.js` 的静态断言同步改为检查分层结构（`parse_attrs`、`SRC_ATTRS`、跳过占位、`srcset`），旧单条正则的断言已删。
+
+- **代理占位破图不再进缓存，历史脏缓存自愈（comic/api.lua、comic/cache.lua）**：App 的 `/image` 代理在源图拉取失败（签名过期 / 403 / 网络错误）时不返回错误码，而回 HTTP 200 + 一张固定占位 PNG（1536×1536、约 200KB、md5 指纹 `f1043d61cb7e778d9dea94771bc999b4`），旧逻辑仅凭 PNG 魔数即判定下载成功。两层各加一道闸：`comic/api.lua` 新增 `PLACEHOLDER_MD5` 常量与 `is_error_placeholder(data)`（`ffi/sha2` 取 md5，16 字节摘要归一化成 32 位 hex 后比对），`downloadImageData()` 命中占位图时不作为结果返回，改置 `last_err = "服务器返回错误: HTTP/1.1 403 Forbidden"`、`last_status = 403`，继续走直连候选与下一轮重试，最终落到「本章内容已过期，建议刷新」兜底；`comic/cache.lua` 复用本文件 `md5hex()` 实现同指纹判断，`M.get()` 命中时 `os.remove()` 删掉文件并按「未命中」返回，让已污染的缓存自愈、重新走下载链，`looks_like_image()` 里也挡一道（返回 false → `M.put()` 拒绝写入并打 `logger.warn("cache: refuse non-image data, …")`），阻止占位图再次落盘。只拒绝这一个固定指纹，正常图片路径不变。
 
 ### ⚡优化
 
-- **点屏幕中间回到原版那条按钮栏（comic/reader.lua）**：中间 1/3 现在是「弹出 / 收起底部按钮栏」（原尺寸 / 缩放 / 保存 / 关闭），和 KOReader 原版图片查看器的手感一致，不再在这里弹章节目录。翻目录走**屏幕中部下滑**或**返回键**——两者都是退出漫画页，退回章节列表（也就是那份「目录」），少一次「先弹目录再选」的点击。按钮栏只照搬父类中间分支的翻开关两行，没有直接转交 `ImageViewer:onTap`：那个函数还会「点到图片框外的黑边就退出阅读器」和「非多点触控设备上点左下角截图保存」，漫画页里都是误触源。
-
----
-
-## [1.0.6] - 2026-11-25（本地小迭代）
-
-> **本次2项：修复图片代理返回占位破图被当作有效图缓存的问题，不升版本号、不新增功能。** 书源、书架、阅读进度和已下载章节不受影响。
-
-### 🐛 修复
-
-- **下载层拦截代理占位图（comic/api.lua）**：App `/image` 代理在源图拉取失败（签名过期 / 403 / 网络错误）时不返回错误码，而是回 HTTP 200 + 一张固定占位 PNG（1536×1536、约 200KB、md5 指纹常量 `PLACEHOLDER_MD5 = f1043d61…`）；旧逻辑仅凭 PNG 魔数即判定下载成功。新增 `is_error_placeholder()` 以 `ffi/sha2` 对字节流取 md5 并归一化 16 字节摘要后比对指纹；`downloadImageData()` 命中占位图时不作为结果返回，改置 `last_err` 为 403 文本、`last_status = 403`，继续尝试直连候选与下一轮重试，最终落到「本章内容已过期，建议刷新」兜底。仅拒绝该固定指纹，正常图片路径不变。
-- **缓存层识别并自愈脏缓存（comic/cache.lua）**：占位图与真图同为合法 PNG，魔数校验无法区分。复用本文件 `md5hex()` 新增同指纹的 `is_error_placeholder()`：`Cache.get()` 命中占位图时 `os.remove(p)` 删除文件并按缓存未命中返回，使历史污染文件自愈、重新走下载链；`looks_like_image()` 增加该指纹判断，阻止占位图再次写入缓存。
+- **点屏幕中间回到原版按钮栏，翻目录走下滑与返回键（comic/reader.lua、README.md）**：`M:onTap` 的中间 1/3 分支原先调 `self:showTocMenu()`，现改为只做父类中间分支那两行 —— `self.buttons_visible = not self.buttons_visible` 与 `self:update()`，弹出/收起底部按钮栏（原尺寸 / 缩放 / 保存 / 关闭），跟 KOReader 原版图片查看器一致。没有直接转交 `ImageViewer:onTap`：那个函数还会在 `ges.pos` 落在 `main_frame` 之外时 `onClose()`（铺满时上下黑边就在可视区里，点到黑边即退出阅读器），以及在没有多点触控的设备上把左下角（`x < w/10` 且 `y > h*9/10`）的点击送去 `onSaveImageView()`（截图保存），放在漫画页里都是误触源。翻目录仍走屏幕中部下滑或返回键：两者都是退出漫画页、退回章节列表（也就是那份「目录」）。`README.md` 的手势表同步改成实际行为，并补了一行「按钮栏 ✕ / 返回键」。
 
 ---
 
