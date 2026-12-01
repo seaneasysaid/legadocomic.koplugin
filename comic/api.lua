@@ -231,14 +231,14 @@ function M.chapterCount(bookUrl)
 end
 
 -- 从正文 html 提取图片地址
--- 旧正则 '<img[^>]-src%s*=%s*...' 有三个真实坑:
---  1) 标签名/属性名大小写: 有的站点输出 `<IMG SRC=...>` / `<Img Src=...>`, 旧写法只认小写
---     -> 整章被判"章节内没有图片";
---  2) 懒加载: 常见的 `<img data-src="真图" src="占位.gif">` 里, 旧写法会先撞上 data-src 中那段
---     "src"(属性名正好以 src 结尾), 抓回的是占位图。
--- 现在 ① 标签名与属性名都按大小写不敏感匹配(HTML 里它们本就不区分大小写);
---      ② 属性名前必须紧跟空白或 "/" —— 精确锚定"属性名就叫 src"(排除 data-src / xdata-src 之类);
---      ③ 一个 src 都没有时, 再退一步去认 data-src / data-original 这类懒加载属性。
+-- 旧写法是「一条正则从整段 html 里抠 src」, 有三个真实坑:
+--  1) 标签名/属性名大小写: 有的站点输出 `<IMG SRC=...>` / `<Img Src=...>`, 只认小写时整章被判"没有图片";
+--  2) 一个标签只产出一次匹配: 若先撞上别的属性值里的 ` src=`(例如 `alt="a src=x.jpg"`), 真 src 被永久丢弃;
+--  3) `src="data:image/gif;base64,..."` 这类占位也算"有 src", 于是 `data-src` 里的真图永远轮不到;
+--     只给 `srcset` 的站点更是直接判成"章节内没有图片"。
+-- 现在改成「按标签解析」: 先切出每个 <img ...> 标签, 再把标签内的属性名/属性值成对读出来
+-- (引号内的内容整体吞掉, 所以 alt="a src=x" 里的假 src 不会被当成属性),
+-- 然后按 真 src -> 懒加载属性 -> srcset 的优先级挑第一个"像地址"的值。
 local function ci(word) -- 把 ASCII 单词转成大小写不敏感的 pattern 片段
     local out = {}
     for i = 1, #word do
@@ -252,13 +252,68 @@ local function ci(word) -- 把 ASCII 单词转成大小写不敏感的 pattern �
     return table.concat(out)
 end
 
-local IMG_TAG_PREFIX = "<" .. ci("img") .. "[^>]-"
-local IMG_SRC_PATTERN = IMG_TAG_PREFIX .. "[%s/]" .. ci("src") .. "%s*=%s*[\"']?([^\"'>%s]+)"
-local LAZY_ATTRS = { "data-src", "data-original", "data-lazy-src", "data-echo" }
-local LAZY_SRC_PATTERNS = {}
-for _, attr in ipairs(LAZY_ATTRS) do
-    LAZY_SRC_PATTERNS[#LAZY_SRC_PATTERNS + 1] =
-        IMG_TAG_PREFIX .. "[%s/]" .. ci(attr) .. "%s*=%s*[\"']?([^\"'>%s]+)"
+local ATTR_ANCHOR = "[%s/]" -- 属性名必须紧跟空白或 "/": 精确锚定"属性名就叫 src"(排除 data-src)
+local IMG_TAG_PATTERN = "<" .. ci("img") .. ATTR_ANCHOR .. "[^>]*>"
+-- 优先级: 真源码里 src 通常就是原图; 懒加载站点把占位塞在 src、真图放 data-* 里, 由后面的属性补上
+local SRC_ATTRS = { "src", "data-src", "data-original", "data-lazy-src", "data-echo" }
+
+-- 逐个读出标签内的属性(首次出现的同名属性为准; 双引号 / 单引号 / 无引号三种写法都支持)
+local function parse_attrs(tag)
+    local attrs = {}
+    local len = #tag
+    local head = tag:find("^<" .. ci("img"))
+    local i = (head or 3) + 1
+    while i <= len do
+        local s = tag:find("[^%s/]", i)
+        if not s then break end
+        local _, e = tag:find("^[%a_:%-][%w_:%-%.]*", s)
+        if not e then
+            i = s + 1 -- ">" 之前的杂字符: 跳过
+        else
+            local name = tag:sub(s, e):lower()
+            local eq = tag:find("[^%s]", e + 1)
+            if eq and tag:sub(eq, eq) == "=" then
+                local k = tag:find("[^%s]", eq + 1)
+                local value
+                if k then
+                    local q = tag:sub(k, k)
+                    if q == '"' or q == "'" then
+                        local close = tag:find(q, k + 1, true)
+                        if close then
+                            value = tag:sub(k + 1, close - 1)
+                            i = close + 1
+                        else
+                            i = len + 1 -- 引号没闭合: 整个标签不可信
+                        end
+                    else
+                        local ve = tag:find("[%s>]", k) or (len + 1)
+                        value = tag:sub(k, ve - 1)
+                        i = ve
+                    end
+                else
+                    i = len + 1
+                end
+                if value ~= nil and attrs[name] == nil then attrs[name] = value end
+            else
+                i = e + 1 -- 布尔属性(如 hidden): 没有值
+            end
+        end
+    end
+    return attrs
+end
+
+-- 占位符不是图: data:image/gif;base64,... / about:blank / "#"
+local function is_real_url(src)
+    if type(src) ~= "string" or src == "" then return false end
+    local head = src:sub(1, 6):lower() -- "data:" 只有 5 个字符, 不能整段比
+    if head:sub(1, 5) == "data:" or head == "about:" then return false end
+    return src:sub(1, 1) ~= "#"
+end
+
+-- srcset="a.jpg 1x, b.jpg 2x" -> 第一个候选
+local function first_srcset_url(value)
+    if type(value) ~= "string" then return nil end
+    return value:match("^%s*([^,%s]+)")
 end
 
 -- 还原 HTML 实体(图片 URL 里出现 `&amp;` 时, 不还原会让查询参数错乱甚至请求被截断)
@@ -290,18 +345,28 @@ local function make_absolute(src, base_url)
 end
 
 -- 提取正文里的图片地址。第二个参数(可选的 bookUrl)只用于补全相对地址。
+-- 每个 <img> 标签最多产出一个地址(取优先级最高的那个), 标签之间互不影响 ——
+-- 所以「某张图的 src 是 data: 占位」不会把整章的懒加载属性一起短路掉。
 function M.extractImageUrls(content, base_url)
     if type(content) ~= "string" then return {} end
     local urls = {}
-    local function push(src)
-        if src == "" then return end
-        urls[#urls + 1] = make_absolute(decode_entities(src), base_url)
-    end
-    for src in content:gmatch(IMG_SRC_PATTERN) do push(src) end
-    if #urls > 0 then return urls end
-    for _, pattern in ipairs(LAZY_SRC_PATTERNS) do
-        for src in content:gmatch(pattern) do push(src) end
-        if #urls > 0 then return urls end
+    for tag in content:gmatch(IMG_TAG_PATTERN) do
+        local attrs = parse_attrs(tag)
+        local picked
+        for _, name in ipairs(SRC_ATTRS) do
+            local v = attrs[name]
+            if is_real_url(v) then
+                picked = v
+                break
+            end
+        end
+        if not picked then
+            local first = first_srcset_url(attrs.srcset)
+            if is_real_url(first) then picked = first end
+        end
+        if picked then
+            urls[#urls + 1] = make_absolute(decode_entities(picked), base_url)
+        end
     end
     return urls
 end

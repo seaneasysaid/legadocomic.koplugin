@@ -628,7 +628,14 @@ function M:_applyPage(ch_index, img_index, list, title)
     if not self.images_keep_pan_and_zoom then
         self._center_x_ratio = 0.5
         self._center_y_ratio = 0.5
-        self.scale_factor = self._images_orig_scale_factor or 1
+        -- 回到父类 ImageViewer 的「铺满屏幕」模式: 0 = scale to fit(父类字段注释原文
+        -- "scale_factor = 0, -- start with image scaled for best fit"), 1 = 原尺寸 100%。
+        -- 这里**不能**写 `or 1`: `_images_orig_scale_factor` 只在父类
+        -- `type(self.image) == "table"`(多图列表模式) 分支里被赋值, 本插件传的是单张
+        -- BlitBuffer(image = bb), 该字段恒为 nil -> `or 1` 会让每次翻页都变成原尺寸;
+        -- 更要命的是 onTap / onSwipe 里所有 `scale_factor == 0` 的判定会随之失效,
+        -- 点击被整段交回父类(点屏变成弹/收缩放工具栏), 左右 1/3 翻页和中间呼目录全失灵。
+        self.scale_factor = self._images_orig_scale_factor or 0
     end
 
     self.image = bb
