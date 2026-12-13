@@ -18,6 +18,9 @@ local DEFAULTS = {
     -- 图片缓存上限(MB)。原来只在 cache.lua / shelf.lua 里各自 `tonumber(...) or 300` 兜底,
     -- 配置文件里**永远没有**这个键; 补进 DEFAULTS 后首次启动就落盘, 三处兜底值也才对得上。
     cache_limit = 300,
+    -- 裁掉漫画页四周的白边(默认关)。只切纯背景边, 深色画面贴边一律不裁, 长条 webtoon 无影响。
+    -- 开这个之后 proxyImageUrl() 会按 1.25 倍屏宽取图, 抵消裁完再放大的模糊。
+    trim_margin = false,
 }
 
 function M.open(path)

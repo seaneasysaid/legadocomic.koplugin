@@ -12,6 +12,7 @@ local Api = require("comic/api")
 local Cache = require("comic/cache")
 local Progress = require("comic/progress")
 local StatBridge = require("comic/statbridge")
+local Trim = require("comic/trim")
 
 local UI = require("comic/ui")
 local settings = require("comic/settings")
@@ -106,6 +107,16 @@ function M:loadImage(img_index, imglist)
     if not bb then
         logger.warn("comic image render failed:", src)
         return nil
+    end
+    -- 白边裁剪(默认关, 设置里手动开)。用 pcall 包住: 裁剪出任何异常都退回原图,
+    -- 绝不能让"想切白边"变成"整页打不开"。
+    if settings.get("trim_margin") then
+        local ok, cropped = pcall(Trim.trim, bb)
+        if ok and cropped then
+            bb = cropped
+        elseif not ok then
+            logger.warn("comic trim failed, use original:", cropped)
+        end
     end
     return bb
 end

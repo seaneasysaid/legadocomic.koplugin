@@ -376,6 +376,11 @@ end
 function M.proxyImageUrl(bookUrl, imgSrc)
     if settings.get("proxy_image") == false then return nil end
     local width = Screen:getWidth() or 800
+    -- 开了白边裁剪时, 代理别只缩到屏宽: 裁掉 ~15% 白边后 ImageViewer 铺满还得放大回去,
+    -- 1:1 的像素就糊了。多取 25% 宽, 抵消裁完再放大的模糊(流量约 +25%, 可接受)。
+    if settings.get("trim_margin") then
+        width = math.floor(width * 1.25)
+    end
     return M.buildUrl("/image", { url = bookUrl, path = imgSrc, width = width })
 end
 

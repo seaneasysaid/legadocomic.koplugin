@@ -850,6 +850,14 @@ function Shelf:settingsItems()
             end,
         },
         {
+            text = "裁掉漫画白边",
+            checked_func = function() return settings.get("trim_margin") == true end,
+            keep_menu_open = true,
+            callback = function()
+                settings.set("trim_margin", settings.get("trim_margin") ~= true)
+            end,
+        },
+        {
             text = "退出时同步进度到APP",
             checked_func = function() return settings.get("sync_progress") ~= false end,
             keep_menu_open = true,
