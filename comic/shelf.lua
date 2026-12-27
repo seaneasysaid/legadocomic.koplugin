@@ -9,7 +9,6 @@ local Api = require("comic/api")
 local Progress = require("comic/progress")
 local UI = require("comic/ui")
 local settings = require("comic/settings")
-local Favs = require("comic/favs")
 local About = require("comic/about")
 
 local Shelf = {}
@@ -21,7 +20,7 @@ local Shelf = {}
 -- 于是"点一下「⟳ 刷新书架」"之后引用就没了、菜单却还在屏幕上；紧接着刷新完成要重画，
 -- open_custom_page 里的 close_custom_page 找不到引用 → 旧窗口没被关掉 → 叠出第二层。
 -- 点 X 只关掉新的一层，露出旧的 —— 表现就是「又回到刷新前的排序，而不是退出书架」。
--- 同一路径下「只看漫画」开关、收藏夹里的操作也会同样叠层。
+-- 同一路径下「只看漫画」开关的操作也会同样叠层。
 local _cust_menus = {}
 
 -- 该菜单是否还在 KOReader 的窗口栈上（uimanager.lua:249 的 close 也读这个字段）。
@@ -90,6 +89,9 @@ local function valid_books(books)
                     durChapterPos = b.durChapterPos,
                     durChapterTitle = b.durChapterTitle,
                     durChapterTime = b.durChapterTime,
+                    -- 封面直链与简介(来自 /getBookshelf, 首页封面网格/继续阅读大卡要用)
+                    coverUrl = b.coverUrl,
+                    intro = b.intro,
                 }
             end
         end
@@ -123,8 +125,7 @@ local function is_comic(book)
 end
 
 -- 按「只看漫画」开关过滤书架。返回 (要展示的书, 被隐藏的本数)。
--- 「☰ 书架」和「✎ 收藏管理」(勾选列表) 都走这里。
--- 例外:「⭐ 收藏」视图不过滤——已收藏的书必须永远可达, 否则开着过滤就再也取消不掉收藏了。
+-- 「☰ 书架」页走这里。
 local function apply_comic_filter(books)
     local all = valid_books(books)
     if settings.get("comic_only") == false then return all, 0 end
@@ -179,7 +180,7 @@ local function resolveResume(book)
     return nil
 end
 
--- 用书架缓存里的 App 进度字段补齐书条目(收藏条目自身不存这些字段, 需要时从书架取)
+-- 用书架缓存里的 App 进度字段补齐书条目
 local function enrich_from_shelf(books)
     local by_url = {}
     if type(books) == "table" then
@@ -195,25 +196,19 @@ local function enrich_from_shelf(books)
                 book.durChapterPos = src.durChapterPos
                 book.durChapterTitle = src.durChapterTitle
                 book.durChapterTime = src.durChapterTime
+                book.coverUrl = book.coverUrl or src.coverUrl
+                book.intro = book.intro or src.intro
             end
         end
         return book
     end
 end
 
--- 收藏管理里的书目标签: ⭐(已收藏)/☆(未收藏) + 书名 · 作者 + 可选后缀
-local function fav_label(book, suffix)
-    local label = (Favs.has(book) and "⭐ " or "☆ ") .. book.name
-    if book.author ~= "" then label = label .. "  ·  " .. book.author end
-    if suffix then label = label .. suffix end
-    return label
-end
-
 -- 关闭 Shelf 打开过的所有菜单, 防止叠层导致 X 要点多次。
 -- 注: 菜单栏入口 (原生 sub_item_table_func) 不需要这里管, KOReader 自己会收;
--- 这里只管自绘窗口: _cust_menu(自绘页) / _chapter_menu(章节) / _fav_menu(收藏管理)。
+-- 这里只管自绘窗口: _cust_menu(自绘页) / _chapter_menu(章节)。
 function Shelf:closeAllMenus()
-    for _, k in ipairs({ "_cust_menu", "_chapter_menu", "_fav_menu" }) do
+    for _, k in ipairs({ "_cust_menu", "_chapter_menu" }) do
         local m = self[k]
         if m then
             pcall(function() UIManager:close(m) end)
@@ -294,117 +289,27 @@ function Shelf:openChapterDialog(book)
     end)
 end
 
--- 收藏管理: 纯点击切换收藏 (从「⭐ 收藏」菜单进入)
-function Shelf:openFavManager(books)
-    -- 分级导航: 保留「收藏」菜单在下层
-    if self._fav_menu then
-        pcall(function() UIManager:close(self._fav_menu) end)
-        self._fav_menu = nil
-    end
-
-    -- 和书架一样受「只看漫画」开关约束: 这里列的是可勾选的书架条目
-    local all = apply_comic_filter(books)
-    -- 退化标记只看书架本身有没有书, 不能被下面补进来的收藏掩盖
-    local degraded = #all == 0
-    -- 补上「已收藏、但书架里已经没有的书」: 否则书一从 App 书架删掉, 这里就再也取消不掉收藏了。
-    -- ⚠️ 去重键必须是 Favs 的**全三元组**(name|author|bookUrl), 不能只看 bookUrl:
-    -- App 侧改过书名或换过源之后, 同一 bookUrl 的三元组已经对不上, 只看 URL 会把它当成
-    -- "书架里还有"而跳过 -> 而「收藏夹」视图只有"打开"没有"取消", 这条收藏就永远取消不掉了。
-    local seen = {}
-    for _, b in ipairs(all) do
-        local k = Favs.key(b)
-        if k then seen[k] = true end
-    end
-    for _, f in ipairs(valid_books(Favs.list())) do
-        local k = Favs.key(f)
-        if k and not seen[k] then
-            f.gone = true
-            all[#all + 1] = f
-        end
-    end
-    if #all == 0 then
-        UI.info("书架为空, 无法管理收藏")
-        return
-    end
-
-    local function render()
-        local items = {
-            {
-                text = "←  返回收藏",
-                callback = function()
-                    -- 只关自己: 下面的「⭐ 收藏夹」页(原生页或自绘页)还开着, 关掉就看见了
-                    if self._fav_menu then
-                        UIManager:close(self._fav_menu)
-                        self._fav_menu = nil
-                    end
-                end,
-            },
-        }
-        if degraded then
-            table.insert(items, { text = "(书架里没有可显示的书, 以下仅列出已收藏的)", enabled = false })
-        end
-        -- 「已删书籍」区块前置: 紧跟返回按钮, 条目再多也在第一页, 不会跑到第二页取消不掉
-        local gone_books, shelf_books = {}, {}
-        for _, book in ipairs(all) do
-            if book.gone then gone_books[#gone_books + 1] = book else shelf_books[#shelf_books + 1] = book end
-        end
-        if #gone_books > 0 then
-            table.insert(items, { text = "── 已删书籍 (书架已无) ──", enabled = false })
-            for _, book in ipairs(gone_books) do
-                table.insert(items, {
-                    text = fav_label(book, "  (书架已无)"),
-                    callback = function()
-                        Shelf:toggleFavorite(book)
-                        if self._fav_menu then
-                            UIManager:close(self._fav_menu)
-                        end
-                        render()
-                    end,
-                })
-            end
-            if #shelf_books > 0 then
-                table.insert(items, { text = "── 书架书籍 ──", enabled = false })
-            end
-        end
-        for _, book in ipairs(shelf_books) do
-            table.insert(items, {
-                text = fav_label(book),
-                callback = function()
-                    Shelf:toggleFavorite(book)
-                    -- 就地刷新列表
-                    if self._fav_menu then
-                        UIManager:close(self._fav_menu)
-                    end
-                    render()
-                end,
-            })
-        end
-        self._fav_menu = showMenu("收藏管理 (⭐=已收藏, 点击切换)", items, self, "_fav_menu")
-    end
-    render()
-end
-
 -- ================= 菜单内容 (KOReader 原生菜单项) =================
 -- 一级「Legado 漫画」由 main.lua 注册 (sub_item_table_func), 点开就是 mainMenuItems();
--- 「☰ 漫画书架」「⭐ 收藏夹」不挂 sub_item_table_func (不做成原生三级菜单): 点一下直接开
--- 自绘窗口, 和遥控器/手势入口同一个观感; 只有「⚙ 设置」继续往下走原生子菜单,
--- 「关于」排在它下面, 点一下弹 InfoMessage。
 -- 遥控器/手势入口 (Shelf:show) 走文件末尾的自绘适配, 内容用的是同一批 builder。
-
 -- 上次刷新缓存下来的书架(list); 各页共用, 只读本地不联网
 local function cached_shelf_books()
     local cached = settings.open():readSetting("shelf_cache")
     return (type(cached) == "table") and cached.books or nil
 end
 
--- 自绘页适配器定义在文件下方, 这里先声明 —— mainMenuItems 里的回调要用到它
-local open_custom_page
+function Shelf:cachedBooks()
+    return cached_shelf_books()
+end
 
--- 二级页: 「▶ 继续阅读」(有本机进度时) + ☰漫画书架 / ⭐收藏夹 / ⚙设置 / 关于
--- 入口文字不带本数: 「几本 / 隐藏几本」在各自的列表页里更清楚, 这里保持短行。
-function Shelf:mainMenuItems()
-    local items = {}
+-- 书架页展示的书(按「只看漫画」开关过滤), 供列表页与三栏首页共用
+function Shelf:shelfBooks(books)
+    local all = apply_comic_filter(books)
+    return all
+end
 
+-- 供首页「继续阅读」大卡复用的续读候选: 本机进度最新优先, 否则取 App 进度最新的一本
+function Shelf:resumeTarget()
     -- 「继续阅读」直达: 有进度时置顶, 一键回到上次那张, 省去 进书架→选书→选章 三步。
     -- ⚠️ 续读点必须走 resolveResume(本机/App 取新), 与章节页同一个口径。
     -- 原来这里只读 Progress.latest()(纯本机) -> 两个后果:
@@ -443,16 +348,31 @@ function Shelf:mainMenuItems()
             cont_resume = resolveResume(cont_book)
         end
     end
+
     if cont_resume and cont_book then
-        local label = "▶  继续阅读: " .. tostring(cont_book.name or cont_book.bookUrl)
-        if cont_resume.ch then label = label .. "   [第" .. tostring(cont_resume.ch) .. "话]" end
-        if cont_resume.from_app then label = label .. "   [APP]" end
+        return {
+            book = cont_book,
+            ch = cont_resume.ch or 1,
+            img = cont_resume.img or 1,
+            total = tonumber(latest and latest.total) or (Api.chapterCount and Api.chapterCount(cont_book.bookUrl)),
+            title = cont_resume.title,
+            from_app = cont_resume.from_app,
+        }
+    end
+    return nil
+end
+
+function Shelf:mainMenuItems()
+    local items = {}
+    local target = Shelf:resumeTarget()
+    if target then
+        local label = "▶  继续阅读: " .. tostring(target.book.name or target.book.bookUrl)
+        if target.ch then label = label .. "   [第" .. tostring(target.ch) .. "话]" end
+        if target.from_app then label = label .. "   [APP]" end
         table.insert(items, {
             text = label,
             callback = function()
-                -- 第 4 参传总章数: 末章边界提示与预取末章保护才生效
-                Shelf:openReader(cont_book, cont_resume.ch, cont_resume.img,
-                    tonumber(latest and latest.total) or Api.chapterCount(cont_book.bookUrl))
+                Shelf:openReader(target.book, target.ch, target.img, target.total)
             end,
         })
     end
@@ -468,16 +388,6 @@ function Shelf:mainMenuItems()
         end,
         custom_page = function(parent)
             Shelf:openShelfWindow(parent)
-        end,
-    })
-    table.insert(items, {
-        text = "⭐  收藏夹",
-        keep_menu_open = true,
-        callback = function()
-            Shelf:openFavWindow()
-        end,
-        custom_page = function(parent)
-            Shelf:openFavWindow(parent)
         end,
     })
     -- 只有「设置」继续走原生子菜单(三级), 里面有四级子菜单
@@ -500,17 +410,12 @@ function Shelf:mainMenuItems()
     return items
 end
 
--- 「☰ 漫画书架」/「⭐ 收藏夹」: 开自绘窗口。
+-- 「☰ 漫画书架」: 开自绘窗口。
 -- parent: 遥控器/手势的自绘导航需要(会补「← 返回」); 从原生菜单进来不传 —— 原生菜单
 --         留在下层(项上带 keep_menu_open), 关掉窗口即回到二级菜单。
 function Shelf:openShelfWindow(parent)
     open_custom_page("☰ 漫画书架",
         function() return Shelf:shelfListItems(cached_shelf_books()) end, parent)
-end
-
-function Shelf:openFavWindow(parent)
-    open_custom_page("⭐ 收藏夹",
-        function() return Shelf:favListItems(cached_shelf_books()) end, parent)
 end
 
 -- 「☰ 漫画书架」页: 只看漫画开关 / 刷新书架 / 全部书(点开进章节列表)
@@ -551,7 +456,6 @@ function Shelf:shelfListItems(books)
             if r then
                 label = label .. "  [读到第" .. tostring(r.ch) .. "话]"
             end
-            if Favs.has(book) then label = "⭐ " .. label end
             table.insert(items, {
                 text = label,
                 callback = function()
@@ -590,70 +494,6 @@ function Shelf:shelfListItems(books)
     return items
 end
 
--- 「⭐ 收藏夹」页: 收藏管理入口 + 我的收藏(不过滤, 已收藏的书永远可达)
-function Shelf:favListItems(books)
-    local favs = valid_books(Favs.list())
-    local enrich = enrich_from_shelf(books)
-    for _, f in ipairs(favs) do enrich(f) end
-
-    -- 排序口径: **最近读过的在最上面**(本机进度 / App 进度取新, 与本文件 resolveResume 同口径)。
-    -- 原来直接沿用 Favs.list() 的「收藏时间」倒序 —— 收藏得早、但天天在看的书会被压在下面,
-    -- 而刚收藏还没翻过的书反倒置顶, 和「收藏夹是拿来接着看」的用法相反。
-    -- 一本都没读过的沉底, 组内仍按收藏时间新的在前(刚加的收藏不至于找不着)。
-    local function last_read_ts(book)
-        local ts = 0
-        local p = Progress.get(book)
-        if p and tonumber(p.ts) then ts = tonumber(p.ts) or 0 end
-        local app_ts = tonumber(book.durChapterTime)
-        if app_ts then
-            if app_ts > 1e11 then app_ts = app_ts / 1000 end -- ms -> s
-            if app_ts > ts then ts = app_ts end
-        end
-        return ts
-    end
-    local read_ts = {}
-    for _, f in ipairs(favs) do read_ts[f] = last_read_ts(f) end
-    table.sort(favs, function(a, b)
-        local ta, tb = read_ts[a], read_ts[b]
-        if (ta > 0) ~= (tb > 0) then return ta > 0 end -- 读过的整体排在没读过的前面
-        if ta ~= tb then return ta > tb end
-        return (tonumber(a.ts) or 0) > (tonumber(b.ts) or 0)
-    end)
-
-    local items = {
-        {
-            text = "✎  收藏管理 (点击书名切换收藏)",
-            -- 收藏管理是自绘的勾选列表(点一下要就地重画), 让本页留在下面, 关掉它就回来了
-            keep_menu_open = true,
-            callback = function()
-                Shelf:openFavManager(books)
-            end,
-        },
-    }
-
-    if #favs > 0 then
-        table.insert(items, { text = "── ⭐ 我的收藏 ──", enabled = false })
-        for _, f in ipairs(favs) do
-            local label = "⭐ " .. f.name
-            if f.author ~= "" then label = label .. "  ·  " .. f.author end
-            local r = resolveResume(f)
-            if r then
-                label = label .. "  [读到第" .. tostring(r.ch) .. "话]"
-            end
-            table.insert(items, {
-                text = label,
-                callback = function()
-                    Shelf:openChapterDialog(f)
-                end,
-            })
-        end
-    else
-        table.insert(items, { text = "(还没有收藏, 点上方「✎ 收藏管理」添加)", enabled = false })
-    end
-
-    return items
-end
-
 function Shelf:openReader(book, ch, img, total_ch)
     -- 同 openChapterDialog: 传回调, 断网时连上 Wi-Fi 后自动继续打开
     if NetworkMgr:willRerunWhenConnected(function() Shelf:openReader(book, ch, img, total_ch) end) then return end
@@ -667,12 +507,6 @@ function Shelf:openReader(book, ch, img, total_ch)
             Shelf:openChapterDialog(book)
         end,
     })
-end
-
--- 切换收藏状态(供收藏管理调用)
-function Shelf:toggleFavorite(book)
-    local is_fav = Favs.toggle(book)
-    UI.info(is_fav and ("⭐ 已加入收藏: " .. book.name) or ("已取消收藏: " .. book.name), 2)
 end
 
 -- ================= 自绘菜单适配 (遥控器 / 手势入口) =================
@@ -716,7 +550,7 @@ open_custom_page = function(title, build, parent)
         if enabled == false then
             entries[#entries + 1] = { text = text, enabled = false }
         elseif it.custom_page then
-            -- 显式声明"点开另一个自绘页"的项(如 漫画书架/收藏夹 / 服务器设置 的入口)
+            -- 显式声明"点开另一个自绘页"的项(如 服务器设置 的入口)
             entries[#entries + 1] = {
                 text = text,
                 callback = function()
@@ -757,20 +591,34 @@ open_custom_page = function(title, build, parent)
     Shelf._cust_menu = showMenu(title, entries, Shelf, "_cust_menu")
 end
 
--- 遥控器 / 手势入口: 一级「Legado 漫画」→ 二级 漫画书架 / 收藏夹 / 设置
+-- 统一入口: 仿微读的三栏首页(书架 / 阅读统计 / 设置)
 function Shelf:show()
     -- 传回调: 断网时先开 Wi-Fi, 连上后自动把菜单弹出来(不传回调则这次点击丢失)
     if NetworkMgr:willRerunWhenConnected(function() Shelf:show() end) then return end
     self:closeAllMenus()
-    open_custom_page("Legado 漫画", function() return Shelf:mainMenuItems() end, nil)
+    require("comic/home").show()
 end
 
 -- 手动刷新书架 (从「☰ 漫画书架」页点进来, 刷完留在这一页)
 -- tm: 原生菜单实例(可选)。传了就地换掉整页, 不传(自绘路径)则重画当前自绘页。
-function Shelf:refreshShelf(tm)
+-- reopen: 三栏首页传入的重画回调(刷新完成后无论成功失败都要重画封面网格)
+function Shelf:refreshShelf(tm, reopen)
     -- 刷新是纯网络操作: 断网时先开 Wi-Fi, 连上后自动重跑
     -- (没有回调的话, 用户在断网时点"刷新书架"只会看到一句"获取书架失败")
-    if NetworkMgr:willRerunWhenConnected(function() Shelf:refreshShelf(tm) end) then return end
+    if NetworkMgr:willRerunWhenConnected(function() Shelf:refreshShelf(tm, reopen) end) then return end
+    local function done()
+        if tm then
+            tm.item_table = Shelf:shelfListItems(cached_shelf_books())
+            tm:updateItems()
+            if reopen then reopen() end
+        elseif reopen then
+            -- 三栏首页：reopen 自己负责 page=1 + repaint；不能再走 _cust_reopen，
+            -- 否则首页进过设置 tab(_cust_reopen 被设上)时会连刷两次 setDirty("ui")
+            reopen()
+        elseif Shelf._cust_reopen then
+            Shelf._cust_reopen()
+        end
+    end
     UI.loading("获取书架", function()
         local books, err = Api.getBookshelf()
         if not books then return nil, err end
@@ -778,22 +626,10 @@ function Shelf:refreshShelf(tm)
     end, function(ok, books, err)
         if ok and type(books) == "table" then
             settings.set("shelf_cache", { books = books, ts = os.time() })
-            if tm then
-                tm.item_table = Shelf:shelfListItems(cached_shelf_books())
-                tm:updateItems()
-            elseif Shelf._cust_reopen then
-                Shelf._cust_reopen()
-            end
         else
-            -- 刷新失败也别把人踢出书架层, 用缓存继续展示
             UI.error(err or "获取书架失败, 请检查设置")
-            if tm then
-                tm.item_table = Shelf:shelfListItems(cached_shelf_books())
-                tm:updateItems()
-            elseif Shelf._cust_reopen then
-                Shelf._cust_reopen()
-            end
         end
+        done()
     end)
 end
 
@@ -972,6 +808,90 @@ function Shelf:prefetchItems()
             keep_menu_open = true, -- 勾选框自己会刷新, 不用重画整页
             callback = function()
                 settings.set("prefetch_whole_chapter", settings.get("prefetch_whole_chapter") ~= true)
+            end,
+        },
+    }
+end
+
+
+-- 设置宫格「存储与缓存」子页
+function Shelf:storageItems()
+    local function reopen() if Shelf._cust_reopen then Shelf._cust_reopen() end end
+    local total, count = require("comic/cache").usage()
+    return {
+        {
+            text = string.format("缓存上限: %dMB", tonumber(settings.get("cache_limit")) or 300),
+            keep_menu_open = true,
+            callback = function()
+                UI.input("缓存上限MB (50-2000)", tostring(tonumber(settings.get("cache_limit")) or 300),
+                    "超过后自动清理最久未看的图片", function(v)
+                    local n = tonumber(v)
+                    if n then
+                        settings.set("cache_limit", math.max(50, math.min(2000, math.floor(n))))
+                        reopen()
+                        UI.info("已保存", 1)
+                    end
+                end)
+            end,
+        },
+        {
+            text = "自动删除旧章节缓存 (隔两章)",
+            checked_func = function() return settings.get("auto_clear_chapter") ~= false end,
+            keep_menu_open = true,
+            callback = function()
+                settings.set("auto_clear_chapter", settings.get("auto_clear_chapter") == false)
+            end,
+        },
+        {
+            text = string.format("清空图片缓存 (%.1fMB / %d张)", total / 1024 / 1024, count),
+            keep_menu_open = true,
+            callback = function()
+                UI.confirm("确定清空所有已缓存图片?", function(ok)
+                    if ok then
+                        require("comic/cache").clear()
+                        reopen()
+                        UI.info("缓存已清空")
+                    end
+                end)
+            end,
+        },
+    }
+end
+
+-- 设置宫格「画面与显示」子页
+function Shelf:displayItems()
+    return {
+        {
+            text = "图片代理缩放",
+            checked_func = function() return settings.get("proxy_image") ~= false end,
+            keep_menu_open = true,
+            callback = function()
+                settings.set("proxy_image", settings.get("proxy_image") == false)
+            end,
+        },
+        {
+            text = "裁掉漫画白边",
+            checked_func = function() return settings.get("trim_margin") == true end,
+            keep_menu_open = true,
+            callback = function()
+                settings.set("trim_margin", settings.get("trim_margin") ~= true)
+            end,
+        },
+        {
+            text = "只看漫画 (隐藏非漫画书)",
+            checked_func = function() return settings.get("comic_only") ~= false end,
+            keep_menu_open = true,
+            callback = function()
+                settings.set("comic_only", settings.get("comic_only") == false)
+            end,
+        },
+        {
+            -- 同步并入「显示与同步」：与「只看漫画」同款开关项，右侧胶囊开关
+            text = "同步 (与 APP 同步阅读进度)",
+            checked_func = function() return settings.get("sync_progress") ~= false end,
+            keep_menu_open = true,
+            callback = function()
+                settings.set("sync_progress", settings.get("sync_progress") == false)
             end,
         },
     }

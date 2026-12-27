@@ -80,14 +80,19 @@ end
 
 function LegadoComic:addToMainMenu(menu_items)
     if not (self.ui and menu_items) then return end
-    -- 一级只给「Legado 漫画」一项, 点开才是二级 (☰漫画书架 / ⭐收藏夹 / ⚙设置) ——
-    -- 与「微信读书」插件同款写法: 用 sub_item_table_func 交下一级内容, 由 KOReader
-    -- 自己画 ▸ 和处理返回导航 (用 callback 弹自绘菜单就没有这层箭头, 层级看不清)。
+    -- 一级只给「Legado 漫画」一项；点开是 KOReader 原生二级菜单
+    -- (漫画书架 / 阅读统计 / 设置)，分别直达三栏首页对应 tab，由 KOReader
+    -- 自己画 ▸ 和处理返回导航 (用 callback 弹自绘菜单就没有这层箭头)。
     menu_items.legadocomic = {
         text = "Legado 漫画",
         sorting_hint = "tools",
         sub_item_table_func = function()
-            return Shelf:mainMenuItems()
+            local Home = require("comic/home")
+            return {
+                { text = "漫画书架", callback = function() Home.show({ tab = "shelf" }) end },
+                { text = "阅读统计", callback = function() Home.show({ tab = "stats" }) end },
+                { text = "设置", callback = function() Home.show({ tab = "settings" }) end },
+            }
         end,
     }
 end

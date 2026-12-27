@@ -445,6 +445,25 @@ function M.downloadImageData(bookUrl, imgSrc, opts)
     return nil, tostring(last_err or "图片下载失败"), last_status
 end
 
+-- 下载书架封面: 直连 coverUrl, 不走 App /image 代理。
+-- 实测 /image?width=240 对封面不缩放且把 45KB JPEG 转成 355KB PNG(约 8 倍),
+-- 而 /getBookshelf 的 coverUrl 本身多为无签名的 CDN 直链, 可直接缓存复用。
+function M.downloadCover(coverUrl)
+    if type(coverUrl) ~= "string" or coverUrl == "" then return nil end
+    local ok, resp = httpreq.request({
+        url = coverUrl,
+        timeout = 8,
+        maxtime = 12,
+        is_pic = true,
+    })
+    if ok and type(resp.data) == "string" and #resp.data > 0
+        and not is_error_placeholder(resp.data) then
+        return resp.data
+    end
+    logger.warn("comic cover download failed:", coverUrl, tostring(resp))
+    return nil
+end
+
 -- 同步进度到 app (best-effort)
 -- chapterIndex: 1-based 目录位置(toApiIndex 期望, 与 fetchImgList 一致); chapterPos: 章内位置(漫画=图片序号)
 function M.saveBookProgress(book, chapterIndex, chapterTitle, chapterPos)
