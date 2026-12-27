@@ -1,10 +1,37 @@
 local WidgetContainer = require("ui/widget/container/widgetcontainer")
 local Dispatcher = require("dispatcher")
 local UIManager = require("ui/uimanager")
+local ReaderUI = require("apps/reader/readerui")
+local FileManager = require("apps/filemanager/filemanager")
 local _ = require("gettext")
 
 local Shelf = require("comic/shelf")
 local settings = require("comic/settings")
+
+-- 手势直达：与「阅读足迹」同款模式，顶层注册 general=true 的系统动作，
+-- 事件处理直接挂在 ReaderUI / FileManager 上（UIManager:sendEvent 派发给顶层窗口）。
+-- 三个动作对应工具菜单三项，可在手势管理器「通用」区或 bookshelf 快捷卡片里一步直达。
+local DISPATCH_ACTIONS = {
+    { name = "legadocomic_shelf", event = "ShowLegadoComicShelf", title = _("Legado 漫画: 漫画书架"), tab = "shelf" },
+    { name = "legadocomic_stats", event = "ShowLegadoComicStats", title = _("Legado 漫画: 阅读统计"), tab = "stats" },
+    { name = "legadocomic_settings", event = "ShowLegadoComicSettings", title = _("Legado 漫画: 设置"), tab = "settings" },
+}
+local function showLegadoHome(tab)
+    UIManager:nextTick(function()
+        require("comic/home").show({ tab = tab })
+    end)
+end
+for _, act in ipairs(DISPATCH_ACTIONS) do
+    Dispatcher:registerAction(act.name, {
+        category = "none",
+        event = act.event,
+        title = act.title,
+        general = true,
+    })
+    local handler = function() showLegadoHome(act.tab); return true end
+    ReaderUI["on" .. act.event] = handler
+    FileManager["on" .. act.event] = handler
+end
 
 -- 入口位置：挂在「工具」(扳手) 菜单下，排在微信读书、番茄小说之后（第三位）。
 -- 两家都没装时锚点找不到 -> 落在该顺序表的第 2 位（紧跟 read_timer）。
@@ -59,23 +86,6 @@ function LegadoComic:init()
     if self.ui and self.ui.menu then
         self.ui.menu:registerToMainMenu(self)
     end
-    self:onDispatcherRegisterActions()
-end
-
-function LegadoComic:onDispatcherRegisterActions()
-    Dispatcher:registerAction("legadocomic_shelf", {
-        category = "none",
-        event = "ShowLegadoComicShelf",
-        title = _("Legado 漫画书架"),
-        filemanager = true,
-        reader = true,
-    })
-end
-
-function LegadoComic:onShowLegadoComicShelf()
-    UIManager:nextTick(function()
-        Shelf:show()
-    end)
 end
 
 function LegadoComic:addToMainMenu(menu_items)
