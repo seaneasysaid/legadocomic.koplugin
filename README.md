@@ -33,7 +33,7 @@
 
 ## 环境要求
 
-- KOReader（Kobo / Kindle / Android 等均可，实体按键设备已适配；新三栏首页在 Kobo 真机调校，其他尺寸设备可能需微调字号与间距）
+- KOReader（Kobo / Kindle / Android 等均可，实体按键设备已适配；新三栏界面已在 Kindle 真机验证，其他尺寸设备可能需微调字号与间距）
 - 安卓手机上安装「开源阅读」APP（Legado 3.0），且**书架里有漫画源的书**
 - KOReader 设备与手机在**同一局域网**
 
