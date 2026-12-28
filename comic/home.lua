@@ -13,6 +13,7 @@
 --   底栏 86u：书架 / 阅读统计 / 设置
 local InputContainer = require("ui/widget/container/inputcontainer")
 local GestureRange = require("ui/gesturerange")
+local lfs = require("libs/libkoreader-lfs")
 local logger = require("logger")
 local settings = require("comic/settings")
 local UIManager = require("ui/uimanager")
@@ -612,6 +613,13 @@ function M:_addCoverOps(ops, x, y, w, h, book, radius, border)
     border = border or COVER_BORDER
     table.insert(ops, { "rrect", x + 3, y + 4, w, h, G.SHADOW, radius })
     local file = book.coverUrl and self._cover_files[book.coverUrl]
+    -- 缓存目录被清空/覆盖或文件损坏时，内存里残留的路径会让 ImageWidget 解码失败画黑白棋盘格；
+    -- 绘前校验文件仍在，失效就清掉记录并重新入队下载，退回到「封面」占位。
+    if file and lfs.attributes(file, "mode") ~= "file" then
+        self._cover_files[book.coverUrl] = nil
+        self:needCover(book.coverUrl)
+        file = nil
+    end
     if file then
         table.insert(ops, { "rrect", x, y, w, h, BLACK, radius })
         table.insert(ops, { "image", x + border, y + border,

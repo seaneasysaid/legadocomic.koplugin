@@ -29,11 +29,16 @@ local function path_ext(url, ext)
     return dir .. "/" .. md5hex(url) .. ext
 end
 
--- 只认 JPEG / PNG 文件头；CDN 出错时可能回 HTML 错误页，写盘会变成永远不重下的坏缓存
+-- 校验 JPEG / PNG 文件头 + 结尾：CDN 出错或下载超时可能回 HTML 错误页或半截图片，
+-- 只验文件头会让截断 JPEG 被当成好缓存，ImageWidget 解码失败画成黑白棋盘格。
 local function image_ext(data)
-    if type(data) ~= "string" or #data < 8 then return nil end
-    if data:sub(1, 8) == "\137PNG\r\n\26\n" then return ".png" end
-    if data:byte(1) == 0xFF and data:byte(2) == 0xD8 then return ".jpg" end
+    if type(data) ~= "string" or #data < 16 then return nil end
+    if data:sub(1, 8) == "\137PNG\r\n\26\n" then
+        return data:sub(-8) == "IEND\174B\96\130" and ".png" or nil
+    end
+    if data:byte(1) == 0xFF and data:byte(2) == 0xD8 then
+        return data:sub(-2) == "\255\217" and ".jpg" or nil
+    end
     return nil
 end
 
@@ -43,10 +48,10 @@ function M.has(url)
         local p = path_ext(url, ext)
         if util.pathExists(p) then
             local f = io.open(p, "rb")
-            local head = f and f:read(8) or ""
+            local data = f and f:read("*a") or ""
             if f then f:close() end
-            if image_ext(head) then return p end
-            -- 旧版本可能写进过坏文件(0字节 / HTML): 删掉让下次 fetch 重下
+            if image_ext(data) then return p end
+            -- 坏文件(0 字节 / HTML / 截断 JPEG / 截断 PNG): 删掉让下次 fetch 重下
             pcall(os.remove, p)
         end
     end
