@@ -4,6 +4,12 @@
 [![downloads](https://img.shields.io/github/downloads/seaneasysaid/legadocomic.koplugin/total?label=downloads&color=yellow)](https://github.com/seaneasysaid/legadocomic.koplugin/releases)
 [![changelog](https://img.shields.io/badge/更新日记-CHANGELOG-green)](CHANGELOG.md)
 
+## 界面预览
+
+| 书架 | 阅读统计 | 设置 |
+| --- | --- | --- |
+| ![书架](screenshots/shelf.png) | ![阅读统计](screenshots/reading-stats.png) | ![设置](screenshots/settings.png) |
+
 一个 **只专注看漫画** 的 KOReader 插件：连接安卓「开源阅读」APP（Legado / 阅读 3.0）的 Web 服务，把书架里的漫画以**流式翻页**的方式在电纸书上阅读。
 
 基于 [pengcw/legado.koplugin](https://github.com/pengcw/legado.koplugin) 的漫画流式阅读部分剥离重构而成，剔除了文本阅读/搜索/换源等功能，只保留「书架 → 章节 → 图片流」链路，并做了大量优化。
@@ -24,12 +30,6 @@
 - **计入原生阅读统计**：看漫画的时长/页数通过 KOReaderStatisticsBridge 写入 KOReader「阅读统计」（statistics.sqlite3），统计里能直接看到每本漫画
 - **分级导航**：书架 → 章节 → 阅读器，逐层返回，操作路径清晰
 - **书架本地缓存**：打开插件不自动联网，点「刷新书架」才拉取——对电纸书省电友好
-
-## 界面预览
-
-| 书架 | 阅读统计 | 设置 |
-| --- | --- | --- |
-| ![书架](screenshots/shelf.png) | ![阅读统计](screenshots/reading-stats.png) | ![设置](screenshots/settings.png) |
 
 ## 环境要求
 
