@@ -694,15 +694,50 @@ function Shelf:settingsItems()
             end,
         },
         {
-            text = "退出时同步进度到APP",
-            checked_func = function() return settings.get("sync_progress") ~= false end,
+            text = "实时自动灰度 (黑场校正)",
+            checked_func = function() return settings.get("auto_gray") == true end,
             keep_menu_open = true,
             callback = function()
-                settings.set("sync_progress", settings.get("sync_progress") == false)
+                settings.set("auto_gray", settings.get("auto_gray") ~= true)
+            end,
+        },
+        {
+            text = string.format("自动灰度强度: %d%%", require("comic/enhance").autoGrayStrength(settings.get("auto_gray_strength"))),
+            keep_menu_open = true,
+            callback = function()
+                UI.input("自动灰度强度 (0-100)", tostring(require("comic/enhance").autoGrayStrength(settings.get("auto_gray_strength"))),
+                    "100% 为完整黑场校正，数值过大会加重残影", function(v)
+                    local s = require("comic/enhance").autoGrayStrength(v)
+                    settings.set("auto_gray_strength", s)
+                    reopen(tm)
+                    UI.info("已保存", 1)
+                end)
+            end,
+        },
+        {
+            text = "实时锐化 (线条增强)",
+            checked_func = function() return settings.get("sharpen") == true end,
+            keep_menu_open = true,
+            callback = function()
+                settings.set("sharpen", settings.get("sharpen") ~= true)
+            end,
+        },
+        {
+            text = string.format("锐化强度: %d%% (%d/10挡)", require("comic/enhance").sharpenStrength(settings.get("sharpen_level")),
+                require("comic/enhance").sharpenLevel(settings.get("sharpen_level"))),
+            keep_menu_open = true,
+            callback = function()
+                UI.input("锐化强度 (1-10挡)", tostring(require("comic/enhance").sharpenLevel(settings.get("sharpen_level"))),
+                    "50%~500%，墨水屏 150~250% 通常合适", function(v)
+                    local lv = require("comic/enhance").sharpenLevel(v)
+                    settings.set("sharpen_level", lv)
+                    reopen(tm)
+                    UI.info("已保存", 1)
+                end)
             end,
         },
     }
-    -- 注: 「只看漫画」开关在「☰ 漫画书架」页顶部, 这里不重复放
+    -- 注: 「同步」「只看漫画」已收进「服务器」子页, 书架页顶部保留「只看漫画」便捷开关
 
     local total, count = require("comic/cache").usage()
     table.insert(items, {
@@ -724,7 +759,7 @@ function Shelf:settingsItems()
     return items
 end
 
--- 四级「服务器设置」: 服务器地址 + 用户名 + 密码 (Legado Web 服务验证, 可留空)
+-- 四级「服务器设置」: 服务器地址 + 用户名/密码 + 进度同步 + 只看漫画
 function Shelf:serverItems()
     local function reopen(tm)
         if tm then
@@ -770,6 +805,22 @@ function Shelf:serverItems()
                     reopen(tm)
                     UI.info("已保存", 1)
                 end, true)
+            end,
+        },
+        {
+            text = "同步 (与 APP 同步阅读进度)",
+            checked_func = function() return settings.get("sync_progress") ~= false end,
+            keep_menu_open = true,
+            callback = function()
+                settings.set("sync_progress", settings.get("sync_progress") == false)
+            end,
+        },
+        {
+            text = "只看漫画 (隐藏非漫画书)",
+            checked_func = function() return settings.get("comic_only") ~= false end,
+            keep_menu_open = true,
+            callback = function()
+                settings.set("comic_only", settings.get("comic_only") == false)
             end,
         },
     }
@@ -878,20 +929,44 @@ function Shelf:displayItems()
             end,
         },
         {
-            text = "只看漫画 (隐藏非漫画书)",
-            checked_func = function() return settings.get("comic_only") ~= false end,
+            text = "实时自动灰度 (黑场校正)",
+            checked_func = function() return settings.get("auto_gray") == true end,
             keep_menu_open = true,
             callback = function()
-                settings.set("comic_only", settings.get("comic_only") == false)
+                settings.set("auto_gray", settings.get("auto_gray") ~= true)
             end,
         },
         {
-            -- 同步并入「显示与同步」：与「只看漫画」同款开关项，右侧胶囊开关
-            text = "同步 (与 APP 同步阅读进度)",
-            checked_func = function() return settings.get("sync_progress") ~= false end,
+            text = string.format("自动灰度强度: %d%%", require("comic/enhance").autoGrayStrength(settings.get("auto_gray_strength"))),
             keep_menu_open = true,
             callback = function()
-                settings.set("sync_progress", settings.get("sync_progress") == false)
+                UI.input("自动灰度强度 (0-100)", tostring(require("comic/enhance").autoGrayStrength(settings.get("auto_gray_strength"))),
+                    "100% 为完整黑场校正，数值过大会加重残影", function(v)
+                    settings.set("auto_gray_strength", require("comic/enhance").autoGrayStrength(v))
+                    reopen()
+                    UI.info("已保存", 1)
+                end)
+            end,
+        },
+        {
+            text = "实时锐化 (线条增强)",
+            checked_func = function() return settings.get("sharpen") == true end,
+            keep_menu_open = true,
+            callback = function()
+                settings.set("sharpen", settings.get("sharpen") ~= true)
+            end,
+        },
+        {
+            text = string.format("锐化强度: %d%% (%d/10挡)", require("comic/enhance").sharpenStrength(settings.get("sharpen_level")),
+                require("comic/enhance").sharpenLevel(settings.get("sharpen_level"))),
+            keep_menu_open = true,
+            callback = function()
+                UI.input("锐化强度 (1-10挡)", tostring(require("comic/enhance").sharpenLevel(settings.get("sharpen_level"))),
+                    "50%~500%，墨水屏 150~250% 通常合适", function(v)
+                    settings.set("sharpen_level", require("comic/enhance").sharpenLevel(v))
+                    reopen()
+                    UI.info("已保存", 1)
+                end)
             end,
         },
     }

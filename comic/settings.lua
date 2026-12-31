@@ -21,7 +21,16 @@ local DEFAULTS = {
     -- 裁掉漫画页四周的白边(默认关)。只切纯背景边, 深色画面贴边一律不裁, 长条 webtoon 无影响。
     -- 开这个之后 proxyImageUrl() 会按 1.25 倍屏宽取图, 抵消裁完再放大的模糊。
     trim_margin = false,
+    -- 漫画页实时画质增强（默认全关）：自动灰度黑场校正 + 3x3 锐化。
+    auto_gray = false,
+    auto_gray_strength = 60,
+    sharpen = false,
+    sharpen_level = 4, -- 1..10 对应 50%..500%，4 = 200%
 }
+
+function M.plugin_dir()
+    return debug.getinfo(1, "S").source:match("^@(.*)[/\\]comic[/\\]settings%.lua$")
+end
 
 function M.open(path)
     if _instance and not path then return _instance end

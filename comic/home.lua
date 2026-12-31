@@ -946,14 +946,17 @@ function M:getTiles()
     local srv = settings.get("server") or ""
     local host = srv:gsub("^https?://", ""):gsub("[:/].*$", "")
     local sync_on = settings.get("sync_progress") ~= false
-    local display_sub = (settings.get("trim_margin") and "裁白边" or "原图显示")
+    local srv_sub = (host ~= "" and host or "未配置")
         .. " · " .. (sync_on and "同步已开" or "同步已关")
+    local display_sub = (settings.get("trim_margin") and "裁白边" or "原图显示")
+        .. (settings.get("auto_gray") == true and " · 灰度" or "")
+        .. (settings.get("sharpen") == true and " · 锐化" or "")
     local dl_sub = "预取 " .. tostring(settings.get("prefetch") or 5) .. " 张 · 上限 "
         .. tostring(tonumber(settings.get("cache_limit")) or 300) .. "MB"
     return {
-        { key = "server", title = "服务器", sub = host ~= "" and host or "未配置", icon = "icon_server" },
+        { key = "server", title = "服务器", sub = srv_sub, icon = "icon_server" },
         { key = "download", title = "下载与缓存", sub = dl_sub, icon = "icon_download" },
-        { key = "display", title = "显示与同步", sub = display_sub, icon = "icon_display" },
+        { key = "display", title = "阅读设置", sub = display_sub, icon = "icon_display" },
         { key = "about", title = "关于", sub = "v" .. tostring(About.version or ""), icon = "icon_info" },
         { key = "quit", title = "退出应用", sub = "返回主界面", icon = "icon_exit" },
     }

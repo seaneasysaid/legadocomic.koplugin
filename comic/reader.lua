@@ -13,6 +13,7 @@ local Cache = require("comic/cache")
 local Progress = require("comic/progress")
 local StatBridge = require("comic/statbridge")
 local Trim = require("comic/trim")
+local Enhance = require("comic/enhance")
 
 local UI = require("comic/ui")
 local settings = require("comic/settings")
@@ -117,6 +118,16 @@ function M:loadImage(img_index, imglist)
         elseif not ok then
             logger.warn("comic trim failed, use original:", cropped)
         end
+    end
+    -- 实时画质增强(默认关)：自动灰度黑场校正 + 3x3 锐化，共用一份原生库/纯 Lua 回落。
+    -- 异常一律退回增强前的 BB，绝不让"想增强"变成"整页打不开"。
+    local ag_on = settings.get("auto_gray") == true
+    local sh_on = settings.get("sharpen") == true
+    if ag_on or sh_on then
+        local ag_s = ag_on and Enhance.autoGrayStrength(settings.get("auto_gray_strength")) or 0
+        local sh_s = sh_on and Enhance.sharpenStrength(settings.get("sharpen_level")) or 0
+        Enhance.plugin_dir = settings.plugin_dir and settings.plugin_dir()
+        pcall(Enhance.enhance, bb, ag_s, sh_s)
     end
     return bb
 end
